@@ -3,35 +3,27 @@
 
 ## Overview
 
-Order Service is responsible for creating and managing customer orders
-in the E-Commerce Microservices platform.
+The Order Service manages customer orders and coordinates the inventory reservation workflow.
 
-It communicates synchronously with Inventory Service through REST APIs
-to reserve and release product stock.
+**Port:** 8083  
+**Database:** order_db  
+**Java:** 17  
+**Framework:** Spring Boot 3.5.7
 
-## Technology Stack
+## Responsibilities
 
-- Java 17
-- Spring Boot 3.5.7
-- Spring Data JPA
-- Spring Web / RestClient
-- PostgreSQL 17
-- Maven
-- Docker
-- Logstash Logging
+- Create customer orders.
+- Store order items.
+- Track order status.
+- Publish OrderCreated Kafka events.
+- Consume inventory reservation results.
+- Update order status asynchronously.
 
-## Port and Database
-
-| Property | Value |
-|---|---|
-| Service Port | 8083 |
-| Database | order_db |
-| Database Port | 5432 |
-| Inventory Service | http://localhost:8082 |
-
-## Database Design
+## Database
 
 ### orders
+
+Contains order information, including:
 
 - id
 - customer_id
@@ -42,156 +34,105 @@ to reserve and release product stock.
 
 ### order_items
 
+Contains:
+
 - id
 - order_id
 - product_id
 - quantity
 - unit_price
-- line_total
+
+Actual column names depend on the project entity mappings.
 
 ## Order Status
 
-- PENDING
-- CONFIRMED
-- FAILED
-- CANCELLED
-- COMPENSATION_REQUIRED
+| Status | Description |
+|---|---|
+| PENDING | Waiting for inventory processing |
+| CONFIRMED | Inventory successfully reserved |
+| FAILED | Inventory reservation failed |
+| CANCELLED | Order cancelled |
+| COMPENSATION_REQUIRED | Compensation needs attention |
 
-## APIs
+## REST APIs
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | /api/orders | Create an order |
-| GET | /api/orders/{id} | Get order by ID |
-| GET | /api/orders | Get all orders |
-| GET | /api/orders/customer/{customerId} | Get customer orders |
-| POST | /api/orders/{id}/cancel | Cancel an order |
+| POST | /api/orders | Create order |
+| GET | /api/orders/{id} | Get order |
+| GET | /api/orders | List orders |
+| GET | /api/orders/customer/{customerId} | Customer orders |
+| POST | /api/orders/{id}/cancel | Cancel order |
 
-## Create Order Request
+## Kafka Integration
 
-POST /api/orders
+### Published Topic
 
-```json
-{
-  "customerId": 1,
-  "items": [
-    {
-      "productId": 1001,
-      "quantity": 2,
-      "unitPrice": 25000.00
-    },
-    {
-      "productId": 1002,
-      "quantity": 3,
-      "unitPrice": 500.00
-    }
-  ]
-}
-```
+ecommerce.order.events
 
-## Order Processing Flow
+Producer event:
 
-1. Create an order with PENDING status.
-2. Save the order and its items in order_db.
-3. Call Inventory Service to reserve each item.
-4. If all reservations succeed, change the order status to CONFIRMED.
-5. If a reservation fails, release previously successful reservations.
-6. If compensation succeeds, set status to FAILED.
-7. If compensation fails, set status to COMPENSATION_REQUIRED.
+ORDER_CREATED
 
-## Inventory Integration
+### Consumed Topic
 
-Base URL:
+ecommerce.inventory.events
 
-http://localhost:8082
+Consumer Group:
 
-Reserve stock:
+order-business-group
 
-POST /api/inventory/reservations
+Events:
 
-Release stock:
+- STOCK_RESERVED
+- STOCK_RESERVATION_FAILED
 
-POST /api/inventory/reservations/release
+## Event-Driven Order Workflow
 
-Request body:
+1. Receive create-order request.
+2. Save the order with PENDING status.
+3. Publish ORDER_CREATED.
+4. Inventory Service processes stock reservation.
+5. Inventory publishes the reservation result.
+6. Order Service consumes the result.
+7. Update order to CONFIRMED or FAILED.
 
-```json
-{
-  "orderId": 1,
-  "productId": 1001,
-  "quantity": 2
-}
-```
+## Idempotency
 
-## Local Configuration
+The consumer ignores inventory results when the order is no longer PENDING.
 
-Database:
+For stronger guarantees, implement a processed_events table with a unique event_id constraint.
 
-- URL: jdbc:postgresql://localhost:5432/order_db
-- Username: ecommerce
-- Password: ecommerce123
+## Important Design Notes
 
-Inventory URL:
+- Order and Inventory use separate databases.
+- There is no distributed database transaction.
+- Order creation and Kafka publishing are separate operations.
+- A failure between database commit and Kafka publishing can leave an order in PENDING.
+- Transactional Outbox is planned for a later lesson.
+- Event versioning and schema compatibility should be considered in production.
+- The asynchronous workflow replaces the direct Inventory REST call for this order creation path.
 
-http://localhost:8082
+## Configuration
 
-## Run the Service
+Local Kafka:
 
-Start infrastructure:
+spring.kafka.bootstrap-servers=localhost:9092
+
+Docker Kafka:
+
+spring.kafka.bootstrap-servers=kafka:29092
+
+## Run
 
 ```bash
-docker compose -f infrastructure/docker-compose.yml up -d
+mvn clean install
+mvn spring-boot:run
 ```
 
-Build:
+## Health Check
 
-```bash
-mvn -pl order-service clean package
+```http
+GET http://localhost:8083/actuator/health
 ```
 
-Run:
-
-```bash
-mvn -pl order-service spring-boot:run
-```
-
-Health check:
-
-```bash
-curl http://localhost:8083/actuator/health
-```
-
-Run tests:
-
-```bash
-mvn -pl order-service test
-```
-
-## Important Design Decisions
-
-- Order Service owns order_db.
-- No cross-service database foreign keys.
-- BigDecimal is used for monetary values.
-- Inventory operations are performed through REST.
-- Local database transactions do not cover Inventory Service.
-- Compensation is used to release previously reserved stock.
-- COMPENSATION_REQUIRED identifies orders that need recovery.
-
-## Current Limitations
-
-- Customer existence is not yet validated through Customer Service.
-- Product prices are temporarily accepted from the request.
-- A timeout can leave the reservation outcome uncertain.
-- Compensation recovery is not automated yet.
-- No Kafka events or transactional outbox yet.
-- No payment processing yet.
-
-These limitations will be addressed in upcoming lessons.
-
-## Next Steps
-
-- Integrate Kafka.
-- Publish order events.
-- Introduce Saga orchestration and recovery.
-- Add transactional outbox.
-- Integrate Payment Service.

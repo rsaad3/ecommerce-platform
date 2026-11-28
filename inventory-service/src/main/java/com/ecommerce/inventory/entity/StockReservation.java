@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import org.hibernate.annotations.Check;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "inventory_reservations")
@@ -24,6 +25,13 @@ public class StockReservation {
             length = 100
     )
     private String productId;
+
+    @Column(
+            name = "order_id",
+            nullable = false,
+            length = 100
+    )
+    private String orderId;
 
     @Column(
             name = "quantity",
@@ -56,6 +64,7 @@ public class StockReservation {
 
     public StockReservation(
             String reservationId,
+            String orderId,
             String productId,
             Integer quantity,
             ReservationStatus status) {
@@ -64,6 +73,18 @@ public class StockReservation {
         this.productId = productId;
         this.quantity = quantity;
         this.status = status;
+        this.orderId = orderId;
+    }
+
+    public StockReservation(
+            String orderId,
+            String productId,
+            Integer quantity,
+            ReservationStatus status) {
+        this.productId = productId;
+        this.quantity = quantity;
+        this.status = status;
+        this.orderId = orderId;
     }
 
     @PrePersist
@@ -73,6 +94,10 @@ public class StockReservation {
 
         this.createdAt = now;
         this.updatedAt = now;
+
+        if (this.reservationId == null) {
+            this.reservationId = UUID.randomUUID().toString();
+        }
     }
 
     public String getReservationId() {

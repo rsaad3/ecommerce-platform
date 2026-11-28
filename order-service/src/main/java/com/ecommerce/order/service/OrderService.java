@@ -1,19 +1,17 @@
 package com.ecommerce.order.service;
 
-import com.ecommerce.order.client.InventoryClient;
 import com.ecommerce.order.dto.CreateOrderRequest;
 import com.ecommerce.order.dto.OrderItemResponse;
 import com.ecommerce.order.dto.OrderResponse;
 import com.ecommerce.order.entity.Order;
-import com.ecommerce.order.entity.OrderItem;
 import com.ecommerce.order.entity.OrderStatus;
-import com.ecommerce.order.exception.InventoryIntegrationException;
-
+import com.ecommerce.order.event.OrderCreatedPayload;
+import com.ecommerce.order.event.OrderEventProducer;
+import com.ecommerce.order.event.OrderItemPayload;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -22,14 +20,13 @@ public class OrderService {
             LoggerFactory.getLogger(OrderService.class);
 
     private final OrderPersistenceService persistenceService;
-    private final InventoryClient inventoryClient;
+    private final OrderEventProducer eventProducer;
 
     public OrderService(
-            OrderPersistenceService persistenceService,
-            InventoryClient inventoryClient) {
+            OrderPersistenceService persistenceService, OrderEventProducer eventProducer) {
 
         this.persistenceService = persistenceService;
-        this.inventoryClient = inventoryClient;
+        this.eventProducer = eventProducer;
     }
 
     public OrderResponse createOrder(CreateOrderRequest request) {
@@ -38,99 +35,34 @@ public class OrderService {
         // Step 1: Persist order with PENDING status
         Order order = persistenceService.createPendingOrder(request);
 
-        List<OrderItem> reservedItems = new ArrayList<>();
+        List<OrderItemPayload> items =
+                order.getItems()
+                        .stream()
+                        .map(item -> new OrderItemPayload(
+                                item.getProductId(),
+                                item.getQuantity()
+                        ))
+                        .toList();
 
-        try {
+        OrderCreatedPayload payload =
+                new OrderCreatedPayload(items);
 
-            // Step 2: Reserve stock for every item
-            for (OrderItem item : order.getItems()) {
+        eventProducer.publishOrderCreated(
+                String.valueOf(order.getId()),
+                payload
+        ).join();
 
-                inventoryClient.reserveStock(
-                        order.getId(),
-                        item.getProductId(),
-                        item.getQuantity()
-                );
 
-                log.info("Reserved order item: {}", item.toString());
-                // Record successful reservation
-                reservedItems.add(item);
-            }
+        log.info(
+                "Order created and event published to create order inventory items. orderId={}",
+                order.getId()
+        );
 
-            // Step 3: All reservations succeeded
-            persistenceService.updateStatus(
-                    order.getId(),
-                    OrderStatus.CONFIRMED
-            );
-
-            log.info("Confirmed order : {}", order);
-
-            order.setStatus(OrderStatus.CONFIRMED);
-
-            return toResponse(order);
-
-        } catch (RuntimeException reservationException) {
-
-            // Step 4: Compensate successful reservations
-            boolean compensationSucceeded =
-                    compensateReservations(order, reservedItems);
-
-            log.info("Error while order creation, compensationSucceeded: {}", compensationSucceeded);
-
-            if (compensationSucceeded) {
-
-                persistenceService.updateStatus(
-                        order.getId(),
-                        OrderStatus.FAILED
-                );
-
-                log.info("Order Composed Successfully : {}", order.toString());
-
-                throw new InventoryIntegrationException(
-                        "Order creation failed because stock reservation failed.",
-                        reservationException
-                );
-            }
-
-            log.info("Order need manual Compensation : {}", order.toString());
-
-            persistenceService.updateStatus(
-                    order.getId(),
-                    OrderStatus.COMPENSATION_REQUIRED
-            );
-
-            throw new InventoryIntegrationException(
-                    "Order creation failed. Some reservations may need manual or automatic compensation.",
-                    reservationException
-            );
-        }
+        return toResponse(order);
     }
 
-    private boolean compensateReservations(
-            Order order,
-            List<OrderItem> reservedItems) {
 
-        boolean allReleased = true;
-
-        for (OrderItem item : reservedItems) {
-
-            try {
-
-                inventoryClient.releaseStock(
-                        order.getId(),
-                        item.getProductId(),
-                        item.getQuantity()
-                );
-
-            } catch (RuntimeException releaseException) {
-
-                allReleased = false;
-            }
-        }
-
-        return allReleased;
-    }
-
-    public OrderResponse getOrder(Long orderId) {
+    public OrderResponse getOrder(String orderId) {
 
         Order order = persistenceService.getOrder(orderId);
 
@@ -166,7 +98,7 @@ public class OrderService {
                 .toList();
 
         return new OrderResponse(
-                order.getId(),
+                String.valueOf(order.getId()),
                 order.getCustomerId(),
                 order.getStatus(),
                 order.getTotalAmount(),
@@ -175,7 +107,7 @@ public class OrderService {
         );
     }
 
-    public void cancelOrder(Long orderId) {
+    public void cancelOrder(String orderId) {
 
         Order order = persistenceService.getOrder(orderId);
 
@@ -186,23 +118,6 @@ public class OrderService {
         if (order.getStatus() != OrderStatus.CONFIRMED) {
             throw new IllegalStateException(
                     "Only confirmed orders can be cancelled."
-            );
-        }
-
-        boolean allReleased = compensateReservations(
-                order,
-                order.getItems()
-        );
-
-        if (!allReleased) {
-
-            persistenceService.updateStatus(
-                    orderId,
-                    OrderStatus.COMPENSATION_REQUIRED
-            );
-
-            throw new InventoryIntegrationException(
-                    "Order cancellation requires compensation."
             );
         }
 
