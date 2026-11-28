@@ -30,7 +30,7 @@ public class OrderController {
     }
 
     @GetMapping("/{id}")
-    public OrderResponse getOrder(@PathVariable Long id) {
+    public OrderResponse getOrder(@PathVariable String id) {
         return orderService.getOrder(id);
     }
 
@@ -48,7 +48,7 @@ public class OrderController {
 
     @PostMapping("/{id}/cancel")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void cancelOrder(@PathVariable Long id) {
+    public void cancelOrder(@PathVariable String id) {
         orderService.cancelOrder(id);
     }
 }

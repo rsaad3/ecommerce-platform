@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
+
 public interface ReservationRepository
         extends JpaRepository<StockReservation, String> {
 
@@ -79,4 +81,6 @@ public interface ReservationRepository
     int markConfirmed(
             @Param("reservationId") String reservationId
     );
+
+    List<StockReservation> findByOrderId(String orderId);
 }

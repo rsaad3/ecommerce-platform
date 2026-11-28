@@ -59,7 +59,7 @@ public class OrderPersistenceService {
 
     @Transactional
     public void updateStatus(
-            Long orderId,
+            String orderId,
             OrderStatus newStatus) {
 
         Order order = findOrder(orderId);
@@ -68,7 +68,7 @@ public class OrderPersistenceService {
     }
 
     @Transactional(readOnly = true)
-    public Order getOrder(Long orderId) {
+    public Order getOrder(String orderId) {
         return findOrder(orderId);
     }
 
@@ -82,7 +82,7 @@ public class OrderPersistenceService {
         return orderRepository.findByCustomerId(customerId);
     }
 
-    private Order findOrder(Long orderId) {
+    private Order findOrder(String orderId) {
 
         return orderRepository.findById(orderId)
                 .orElseThrow(() ->

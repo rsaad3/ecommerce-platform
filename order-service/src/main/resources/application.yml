@@ -7,9 +7,6 @@ spring:
   profiles:
     active: local
 
-  app:
-    environment: local
-
   datasource:
     url: jdbc:postgresql://localhost:5432/order_db
     username: ecommerce
@@ -22,6 +19,27 @@ spring:
     properties:
       hibernate:
         format_sql: true
+
+  kafka:
+    bootstrap-servers: localhost:9092
+
+    consumer:
+      group-id: order-business-group
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+      properties:
+        enable.idempotence: true
+
+    listener:
+      ack-mode: manual
 
 logging:
   logstash:
@@ -44,3 +62,11 @@ management:
 inventory:
     service:
       url: http://localhost:8082
+
+
+app:
+  kafka:
+    environment: local
+    order-topic: ecommerce.order.events
+    inventory-topic: ecommerce.inventory.events
+    topic: ecommerce.learning.events

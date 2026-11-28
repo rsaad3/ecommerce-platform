@@ -7,10 +7,13 @@ import com.ecommerce.inventory.dto.ReserveStockRequest;
 import com.ecommerce.inventory.entity.ReservationStatus;
 import com.ecommerce.inventory.entity.StockReservation;
 
+import com.ecommerce.inventory.event.OrderCreatedPayload;
+import com.ecommerce.inventory.event.StockReservationResult;
 import com.ecommerce.inventory.exception.ConflictException;
 import com.ecommerce.inventory.exception.InsufficientStockException;
 import com.ecommerce.inventory.exception.ResourceNotFoundException;
 
+import com.ecommerce.inventory.exception.StockUnavailableException;
 import com.ecommerce.inventory.repository.InventoryRepository;
 import com.ecommerce.inventory.repository.ReservationRepository;
 
@@ -19,6 +22,10 @@ import org.slf4j.LoggerFactory;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+import static com.ecommerce.inventory.entity.ReservationStatus.RESERVED;
 
 @Service
 public class StockReservationService {
@@ -38,6 +45,111 @@ public class StockReservationService {
 
         this.reservationRepository = reservationRepository;
         this.inventoryRepository = inventoryRepository;
+    }
+
+    // =========================================
+    // RESERVE STOCK EVENT DRIVEN ARCHITECTURE
+    // =========================================
+    @Transactional
+    public StockReservationResult reserveOrder(
+            String orderId,
+            OrderCreatedPayload payload) {
+
+        List<StockReservation> existingReservations =
+                reservationRepository.findByOrderId(orderId);
+
+        if (!existingReservations.isEmpty()) {
+            return buildExistingResult(existingReservations, payload);
+        }
+
+        if (payload.items() == null || payload.items().isEmpty()) {
+            throw new StockUnavailableException(
+                    "Order has no items"
+            );
+        }
+
+        for (var item : payload.items()) {
+
+            if (item.productId() == null
+                    || item.quantity() == null
+                    || item.quantity() <= 0) {
+
+                throw new StockUnavailableException(
+                        "Invalid product or quantity"
+                );
+            }
+
+            int updatedRows = inventoryRepository.reserveStock(
+                    item.productId(),
+                    item.quantity()
+            );
+
+            if (updatedRows == 0) {
+                throw new StockUnavailableException(
+                        "Insufficient stock or product not found: "
+                                + item.productId()
+                );
+            }
+
+            StockReservation reservation = new StockReservation(orderId,
+                    item.productId(),
+                    item.quantity(),
+                    RESERVED
+                    );
+
+
+            reservationRepository.save(reservation);
+        }
+
+        return new StockReservationResult(
+                payload.items().stream()
+                        .map(item ->
+                                new StockReservationResult.ReservedItem(
+                                        item.productId(),
+                                        item.quantity()
+                                )
+                        )
+                        .toList(),
+                null
+        );
+    }
+
+    private StockReservationResult buildExistingResult(
+            List<StockReservation> existing,
+            OrderCreatedPayload requestedPayload) {
+
+        if (existing.size() != requestedPayload.items().size()) {
+            throw new IllegalStateException(
+                    "Existing reservations do not match order items"
+            );
+        }
+
+        for (var requested : requestedPayload.items()) {
+
+            boolean matched = existing.stream().anyMatch(reservation ->
+                    reservation.getProductId().equals(requested.productId())
+                            && reservation.getQuantity().equals(requested.quantity())
+                            && "RESERVED".equals(reservation.getStatus().toString())
+            );
+
+            if (!matched) {
+                throw new IllegalStateException(
+                        "Existing reservation does not match request"
+                );
+            }
+        }
+
+        return new StockReservationResult(
+                existing.stream()
+                        .map(reservation ->
+                                new StockReservationResult.ReservedItem(
+                                        reservation.getProductId(),
+                                        reservation.getQuantity()
+                                )
+                        )
+                        .toList(),
+                null
+        );
     }
 
     // =========================================
